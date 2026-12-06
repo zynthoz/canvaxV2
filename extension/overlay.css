@@ -539,6 +539,9 @@
   font-size: 12px;
   line-height: 1.4;
   padding: 4px 0;
+  resize: none;
+  overflow-y: auto;
+  max-height: 72px;
 }
 
 #cx-prompt-in::placeholder {

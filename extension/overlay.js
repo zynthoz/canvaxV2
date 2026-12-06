@@ -341,7 +341,7 @@
         <button id="cx-ctx-del" title="Detach context — ask or search directly">×</button>
       </div>
       <div id="cx-prompt-wrap">
-        <input id="cx-prompt-in" type="text" placeholder="Ask or follow up... (Enter)" autocomplete="off" spellcheck="false" />
+        <textarea id="cx-prompt-in" rows="1" placeholder="Ask or follow up... (Enter)" autocomplete="off" spellcheck="false"></textarea>
         <button id="cx-prompt-send" title="Send (Enter)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
         </button>
@@ -1334,8 +1334,20 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     question: `QUESTION: Answer it directly. Give the final answer only (a name, term, number with units, or one short sentence). If it lists options, output the correct option verbatim.`,
     term:     `IDENTIFY: The highlight is a term, name, title, or short phrase — NOT a question. In 1-2 sentences, say what it is or what it means (definition / identification). Do not answer with a single number or word.`,
     passage:  `PASSAGE: The highlight is a statement or passage — NOT a question. If it is a checkable factual claim, start with "True" or "False" followed by a short reason. Otherwise state its key point/meaning in 1-2 sentences.`,
-    page:     `SCAN: Answer each question on its own numbered line (1. <answer>). ${VERBATIM}`
+    page:     `SCAN: Answer EVERY question in order, each on its own numbered line (1. <answer>, 2. <answer>, ...). Never answer only one question when multiple are present. ${VERBATIM}`
   };
+
+  function isMultiQuestion(text) {
+    if (!text) return false;
+    const t = text.trim();
+    const qHeaders = t.match(/\b(?:Question\s+\d+|Q\d+)\b/gi) || [];
+    if (qHeaders.length >= 2) return true;
+    const qLines = t.match(/\?\s*$/gm) || [];
+    if (qLines.length >= 2) return true;
+    const numberedItems = t.match(/^\s*\d{1,3}[.)]\s+\S.{10,}/gm) || [];
+    if (numberedItems.length >= 2 && !/\[Dropdown #/i.test(t)) return true;
+    return false;
+  }
 
   // Words that typically open a question or an exam instruction.
   const QUESTION_START = /^(who|whom|whose|what|which|when|where|why|how|is|are|was|were|do|does|did|can|could|should|would|will|has|have|had|name|define|identify|explain|describe|state|list|give|find|solve|calculate|compute|determine|evaluate|simplify|convert|compare|differentiate|distinguish|classify|predict|prove|show|choose|select|match|complete|translate)\b/i;
@@ -1353,6 +1365,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
   function detectType(text) {
     if (currentMode === "screen") return "page";
+    if (isMultiQuestion(text)) return "page";
     const dd = (text.match(/\[Dropdown #/g) || []).length;
     if (dd >= 2) return "matching";
     if (dd === 1) return "dropdown";
@@ -1759,6 +1772,8 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
   function isFollowUp(query, lastQ, lastA) {
     if (!lastQ && !lastA && !lastImage) return false;
+    // A multi-line paste, long prompt, or multi-question set is a brand-new standalone query, never a follow-up
+    if (query.includes("\n") || query.length > 180 || isMultiQuestion(query)) return false;
     if (lastImage && !contextDetached) return true;
     const q = query.toLowerCase().trim();
 

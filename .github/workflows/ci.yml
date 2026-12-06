@@ -63,3 +63,69 @@ jobs:
           name: canvax-${{ matrix.browser }}
           path: dist/canvax-${{ matrix.browser }}.zip
           if-no-files-found: error
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: Validate Source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check JS, JSON, and Python syntax
+        run: |
+          node --check extension/overlay.js
+          node --check extension/background.js
+          jq empty extension/manifest.json
+          jq empty extension/manifest.firefox.json
+          python3 -m py_compile tools/stealth_diagnostic.py scripts/build.py
+
+  build:
+    name: Build (${{ matrix.browser }})
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build browser packages
+        run: |
+          chmod +x scripts/build.sh
+          ./scripts/build.sh
+
+      - name: Verify ${{ matrix.browser }} package
+        run: |
+          test -f "build/${{ matrix.browser }}/manifest.json"
+          test -f "build/${{ matrix.browser }}/background.js"
+          test -f "build/${{ matrix.browser }}/overlay.js"
+          test -f "build/${{ matrix.browser }}/overlay.css"
+          test -f "dist/canvax-${{ matrix.browser }}.zip"
+          jq empty "build/${{ matrix.browser }}/manifest.json"
+          jq -e '.web_accessible_resources == null' "build/${{ matrix.browser }}/manifest.json" >/dev/null
+          if [ "${{ matrix.browser }}" = "chrome" ]; then
+            jq -e '.background.service_worker == "background.js" and .browser_specific_settings == null' build/chrome/manifest.json >/dev/null
+          else
+            jq -e '.background.scripts == ["background.js"] and .browser_specific_settings.gecko.id != null' build/firefox/manifest.json >/dev/null
+          fi
+
+      - name: Upload ${{ matrix.browser }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: canvax-${{ matrix.browser }}
+          path: dist/canvax-${{ matrix.browser }}.zip
+          if-no-files-found: error
+
