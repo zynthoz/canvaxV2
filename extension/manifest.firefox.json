@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Canvax",
-  "version": "3.0",
+  "version": "3.0.1",
   "description": "Terminal AI overlay — highlight text, get instant AI answers",
   "permissions": ["activeTab", "clipboardWrite", "scripting", "storage", "tabs"],
   "host_permissions": [
@@ -47,7 +47,10 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "canvax-assistant@extension",
-      "strict_min_version": "109.0"
+      "strict_min_version": "109.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
     }
   }
 }
