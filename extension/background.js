@@ -167,6 +167,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === "GET_QUOTA") {
+    getQuotaSummary(msg.provider, msg.model, msg.apiKey).then(q => sendResponse(q));
+    return true;
+  }
+
   if (msg.type === "FETCH_MODELS") {
     const prov = (msg.provider && msg.provider !== "auto") ? msg.provider : detectProvider(msg.apiKey);
     fetchModelsForProvider(prov, msg.apiKey)
@@ -248,15 +253,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Visual screen capture: runs in privileged background service worker outside page DOM
   if (msg.type === "CAPTURE_SCREEN") {
     const winId = sender.tab?.windowId || null;
-    chrome.tabs.captureVisibleTab(winId, { format: "jpeg", quality: 85 }, dataUrl => {
-      if (chrome.runtime.lastError || !dataUrl) {
-        sendResponse({ ok: false, error: chrome.runtime.lastError?.message || "capture failed" });
-      } else {
-        // Strip data:image/jpeg;base64,
-        const base64 = dataUrl.split(",")[1];
-        sendResponse({ ok: true, base64: base64, mimeType: "image/jpeg" });
-      }
-    });
+    // captureVisibleTab always grabs the ACTIVE tab of the window — never return another tab's pixels.
+    if (sender.tab && sender.tab.active === false) {
+      sendResponse({ ok: false, error: "tab is not active" });
+      return true;
+    }
+    const attemptCapture = (retriesLeft) => {
+      chrome.tabs.captureVisibleTab(winId, { format: "jpeg", quality: 85 }, dataUrl => {
+        const lastErr = chrome.runtime.lastError?.message;
+        if (lastErr || !dataUrl) {
+          // Chrome limits captureVisibleTab to ~2 calls/second — back off and retry once or twice
+          if (retriesLeft > 0 && /MAX_CAPTURE|quota|too many|rate/i.test(lastErr || "")) {
+            setTimeout(() => attemptCapture(retriesLeft - 1), 700);
+            return;
+          }
+          sendResponse({ ok: false, error: lastErr || "capture failed" });
+        } else {
+          // Strip data:image/jpeg;base64,
+          const base64 = dataUrl.split(",")[1];
+          sendResponse({ ok: true, base64: base64, mimeType: "image/jpeg" });
+        }
+      });
+    };
+    attemptCapture(2);
     return true;
   }
 });
@@ -320,6 +339,126 @@ const LABELS = {
   "llama-3.3-70b-versatile": "llama 3.3 70b",
   "llama-3.1-8b-instant": "llama 3.1 8b"
 };
+
+// ── Quota & Remaining Requests Tracking ─────────────────────────────────
+const GEMINI_DAILY_LIMITS = {
+  "gemini-3.5-flash-lite": 500,
+  "gemini-3.1-flash-lite": 500,
+  "gemini-3-flash-preview": 20,
+  "gemini-3-flash": 20,
+  "gemini-3.6-flash": 20,
+  "gemini-3.8-flash": 20,
+  "gemini-4-hydrogen": 20,
+  "gemini-2.5-flash-lite": 20,
+  "gemma-4-26b-it": 14400,
+  "gemma-4-31b-it": 14400
+};
+
+function pacificDateKey() {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+let quotaState = null; // { date, used: {}, exhausted: {}, headers: {} }
+async function ensureQuotaState() {
+  const today = pacificDateKey();
+  if (!quotaState) {
+    try { quotaState = (await chrome.storage.local.get("cxQuota")).cxQuota || null; } catch {}
+  }
+  if (!quotaState || quotaState.date !== today) {
+    quotaState = { date: today, used: {}, exhausted: {}, headers: {} };
+    try { chrome.storage.local.set({ cxQuota: quotaState }); } catch {}
+  }
+  return quotaState;
+}
+
+async function recordRequestSuccess(provider, model, headerInfo = null) {
+  const q = await ensureQuotaState();
+  q.used[model] = (q.used[model] || 0) + 1;
+  if (headerInfo && headerInfo.remaining !== undefined) {
+    q.headers[provider] = {
+      remaining: headerInfo.remaining,
+      limit: headerInfo.limit ?? null,
+      model,
+      updatedAt: Date.now()
+    };
+  }
+  try { chrome.storage.local.set({ cxQuota: q }); } catch {}
+}
+
+async function recordRateLimit(provider, model, errMsg = "") {
+  const q = await ensureQuotaState();
+  if (provider === "gemini" && /PerDay|daily|day/i.test(errMsg)) {
+    q.exhausted[model] = true;
+    try { chrome.storage.local.set({ cxQuota: q }); } catch {}
+  }
+}
+
+function parseRateHeaders(headers, isAnthropic = false) {
+  const remKey = isAnthropic ? "anthropic-ratelimit-requests-remaining" : "x-ratelimit-remaining-requests";
+  const limKey = isAnthropic ? "anthropic-ratelimit-requests-limit" : "x-ratelimit-limit-requests";
+  const remRaw = headers?.get?.(remKey);
+  const limRaw = headers?.get?.(limKey);
+  if (remRaw == null) return null;
+  const remaining = parseInt(remRaw, 10);
+  const limit = limRaw != null ? parseInt(limRaw, 10) : null;
+  if (Number.isNaN(remaining)) return null;
+  return { remaining, limit: Number.isNaN(limit) ? null : limit };
+}
+
+async function getQuotaSummary(rawProvider, selectedModel, apiKey) {
+  const q = await ensureQuotaState();
+  const key = HARDCODED_KEY || apiKey;
+  const provider = (rawProvider && rawProvider !== "auto") ? rawProvider : detectProvider(key);
+
+  if (provider === "gemini") {
+    const models = (selectedModel && selectedModel !== "auto" && selectedModel !== "fastest")
+      ? [selectedModel]
+      : PROVIDER_MODELS.gemini;
+
+    let totalRem = 0, totalLim = 0, unknown = false;
+    const parts = [];
+    for (const m of models) {
+      const lim = GEMINI_DAILY_LIMITS[m];
+      if (!lim) { unknown = true; continue; }
+      const rem = q.exhausted[m] ? 0 : Math.max(0, lim - (q.used[m] || 0));
+      totalRem += rem;
+      totalLim += lim;
+      parts.push(`${LABELS[m] || m}: ${rem}/${lim}`);
+    }
+    if (unknown && totalLim === 0) {
+      const used = q.used[models[0]] || 0;
+      return { provider, remaining: null, limit: null, used, text: `${used} used today`, title: `Requests sent today (resets midnight PT)` };
+    }
+    const prefix = models.length > 1 ? "~" : "";
+    return {
+      provider,
+      remaining: totalRem,
+      limit: totalLim,
+      text: `${prefix}${totalRem} left`,
+      title: `Est. daily requests left (resets midnight PT)\n${parts.join(" · ")}`
+    };
+  }
+
+  const h = q.headers[provider];
+  if (h && h.remaining !== undefined) {
+    return {
+      provider,
+      remaining: h.remaining,
+      limit: h.limit,
+      text: h.limit ? `${h.remaining}/${h.limit} left` : `${h.remaining} left`,
+      title: `${provider} API rate-limit header (${h.model})`
+    };
+  }
+  const m = (selectedModel && selectedModel !== "auto" && selectedModel !== "fastest")
+    ? selectedModel
+    : (PROVIDER_MODELS[provider]?.[0] || provider);
+  const used = q.used[m] || 0;
+  return { provider, remaining: null, limit: null, used, text: used ? `${used} sent` : "", title: `Requests sent today` };
+}
 
 const HEDGE_MS = 4000;           // start the next model in parallel if no text by then
 const ROUNDS = 2;                // passes when everything failed
@@ -558,6 +697,7 @@ async function runOpenAICompatibleModel(endpoint, model, apiKey, payload, signal
       throw httpError(res.status, errBody?.error?.message, retryDelayMs(errBody, res.headers.get("retry-after")));
     }
 
+    const rateHeaders = parseRateHeaders(res.headers, false);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -590,6 +730,7 @@ async function runOpenAICompatibleModel(endpoint, model, apiKey, payload, signal
       err.retryable = true;
       throw err;
     }
+    return rateHeaders;
   } catch (e) {
     if (timedOut) { const t = new Error("request timed out"); t.retryable = true; throw t; }
     if (e instanceof TypeError) e.retryable = true;
@@ -654,6 +795,7 @@ async function runAnthropicModel(model, apiKey, payload, signal, emit) {
       throw httpError(res.status, errBody?.error?.message, retryDelayMs(errBody, res.headers.get("retry-after")));
     }
 
+    const rateHeaders = parseRateHeaders(res.headers, true);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -689,6 +831,7 @@ async function runAnthropicModel(model, apiKey, payload, signal, emit) {
       err.retryable = true;
       throw err;
     }
+    return rateHeaders;
   } catch (e) {
     if (timedOut) { const t = new Error("request timed out"); t.retryable = true; throw t; }
     if (e instanceof TypeError) e.retryable = true;
@@ -764,9 +907,12 @@ function race(provider, order, payload, apiKey, signal, post) {
       };
 
       executeModel(provider, model, apiKey, payload, a.ctrl.signal, emit)
-        .then(() => {
+        .then(rateHeaders => {
           if (winner === a && !settled) {
             reward(model);
+            recordRequestSuccess(provider, model, rateHeaders).then(() =>
+              getQuotaSummary(provider, payload.selectedModel, apiKey).then(q => post({ type: "quota", ...q }))
+            );
             post({ type: "done", text: full.trim() });
             finish({ ok: true });
           }
@@ -775,6 +921,9 @@ function race(provider, order, payload, apiKey, signal, post) {
           if (settled || a.lost) return;
           a.failed = true; lastErr = e;
           penalize(model, e);
+          if (e.status === 429) {
+            recordRateLimit(provider, model, e.message);
+          }
           console.warn(`[canvax] ${provider}:${model} failed:`, e.status ?? "", e.message);
 
           if (e.fatal || winner === a) {
@@ -828,6 +977,7 @@ async function streamAI({ userText, apiKey, provider, selectedModel, signal, pos
     sysPrompt,
     image,
     mode,
+    selectedModel,
     geminiBody
   };
 

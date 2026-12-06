@@ -351,6 +351,8 @@
       <div id="cx-foot">
         <button id="cx-tag"></button>
         <div class="cx-foot-actions">
+          <span id="cx-quota" style="display:none" title="Estimated requests remaining"></span>
+          <button id="cx-capture" title="Capture and scan visible screen" style="display:none">Capture Screen</button>
           <button id="cx-expound" title="Expound on this answer" style="display:none">Expound</button>
           <button id="cx-copy">Copy</button>
           <button id="cx-clr">Clear</button>
@@ -398,10 +400,12 @@
   const header    = $("cx-header");
   const rzHandle  = $("cx-rz");
   const tagEl     = $("cx-tag");
+  const quotaEl   = $("cx-quota");
   const copyBtn   = $("cx-copy");
   const promptWrap= $("cx-prompt-wrap");
   const promptIn  = $("cx-prompt-in");
   const promptSend= $("cx-prompt-send");
+  const captureBtn= $("cx-capture");
   const expoundBtn= $("cx-expound");
   const ctxChip   = $("cx-ctx-chip");
   const ctxTxt    = $("cx-ctx-txt");
@@ -560,6 +564,35 @@
     } catch {}
   });
 
+  function updateQuotaUI(q) {
+    if (!quotaEl) return;
+    if (!q || !q.text) {
+      quotaEl.textContent = "";
+      quotaEl.style.display = "none";
+      quotaEl.classList.remove("cx-low");
+      return;
+    }
+    quotaEl.textContent = q.text;
+    quotaEl.title = q.title || "Requests remaining";
+    quotaEl.style.display = "";
+    quotaEl.classList.toggle("cx-low", typeof q.remaining === "number" && q.remaining <= 5);
+  }
+
+  function refreshQuota() {
+    if (!apiKey) return;
+    try {
+      chrome.runtime.sendMessage({
+        type: "GET_QUOTA",
+        provider: currentProvider,
+        model: currentModel,
+        apiKey
+      }, res => {
+        if (chrome.runtime.lastError) return;
+        if (res) updateQuotaUI(res);
+      });
+    } catch {}
+  }
+
   provSel?.addEventListener("change", () => {
     currentProvider = provSel.value;
     if (setupProv) setupProv.value = currentProvider;
@@ -573,6 +606,7 @@
         model: modelSel?.value || "auto"
       });
     } catch {}
+    refreshQuota();
   });
 
   modelSel?.addEventListener("change", () => {
@@ -586,10 +620,12 @@
         model: currentModel
       });
     } catch {}
+    refreshQuota();
   });
 
   // ── Panels ──────────────────────────────────────────────────────────────
   function hideAll3() {
+    if (typeof deactivatePromptVirtual === "function") deactivatePromptVirtual();
     setupEl.style.display = "none";
     settingsEl.style.display = "none";
     bodyEl.style.display = "none";
@@ -622,6 +658,7 @@
       if (setupProv) setupProv.value = currentProvider;
       updateModelDropdown(currentProvider, currentModel);
       scheduleAutoDetectModels(100);
+      refreshQuota();
       showMain();
       return true;
     }
@@ -671,6 +708,7 @@
       ksBtn.textContent = "Connect";
       if (provSel) provSel.value = currentProvider;
       updateModelDropdown(currentProvider, currentModel);
+      refreshQuota();
       showMain();
     }
 
@@ -750,35 +788,38 @@
   doneBtn.addEventListener("click", () => showMain()); // call by name so the screen-mode wrapper below applies
   rekeyBtn.addEventListener("click", showSetup);
 
-  function setMode(mode, triggerScan = true) {
+  function setMode(mode) {
     currentMode = mode;
     root.querySelectorAll("#cx-modes .cx-mode, #cx-main-modes .cx-mode-pill").forEach(b => {
       b.classList.toggle("active", b.dataset.mode === mode);
     });
+    if (captureBtn) captureBtn.style.display = mode === "screen" ? "" : "none";
     try { chrome.storage.local.set({ cxMode: mode }); } catch {}
 
     if (bodyEl.style.display !== "none") {
       if (mode === "screen") {
-        if (triggerScan) {
-          setStatus("scanning page...");
-          setTimeout(scanPage, 200);
-        }
+        setStatus("Click Capture Screen to scan");
       } else {
         setStatus("Highlight text or ask below");
       }
     }
   }
 
+  captureBtn?.addEventListener("click", () => {
+    if (currentMode !== "screen") setMode("screen");
+    scanPage();
+  });
+
   // mode buttons (both header pill group and settings panel)
   root.querySelectorAll("#cx-modes .cx-mode, #cx-main-modes .cx-mode-pill").forEach(btn => {
     btn.addEventListener("click", () => {
-      setMode(btn.dataset.mode, true);
+      setMode(btn.dataset.mode);
     });
   });
 
   try {
     chrome.storage.local.get("cxMode", d => {
-      if (d?.cxMode) setMode(d.cxMode, false);
+      if (d?.cxMode) setMode(d.cxMode);
     });
   } catch {}
 
@@ -820,7 +861,10 @@
     minimized = false;
     overlay.classList.toggle("cx-hidden", !visible);
     dot.classList.add("cx-hidden");
-    if (!visible) { clearTimeout(idleTimer); idleTimer = null; cancelRequest(); }
+    if (!visible) {
+      clearTimeout(idleTimer); idleTimer = null; cancelRequest();
+      if (typeof deactivatePromptVirtual === "function") deactivatePromptVirtual();
+    }
   }
 
   function setMinimized(m) {
@@ -926,7 +970,7 @@
       expoundBtn.title = "Expound on this answer";
     }
     setPreview(""); setTag();
-    setStatus(currentMode === "highlight" ? "Highlight text or ask below" : "reading page...");
+    setStatus(currentMode === "highlight" ? "Highlight text or ask below" : "Click Capture Screen to scan");
   });
 
   function setPreview(raw) {
@@ -1270,12 +1314,41 @@
   }
 
   // ── Screen mode: visual screen analysis paired with DOM unmasking ───────
+  function waitForPageReady() {
+    return new Promise(resolve => {
+      const settle = () => setTimeout(resolve, 400); // let images/canvas paint before the screenshot
+      if (document.readyState === "complete") return settle();
+      window.addEventListener("load", settle, { once: true });
+      setTimeout(resolve, 5000);
+    });
+  }
+
+  let scanToken = 0;
   async function scanPage(userQuery = null) {
+    if (typeof userQuery !== "string") userQuery = null; // setTimeout(scanPage) passes no args, but be safe
+    const myScan = ++scanToken;
     setStatus("scanning screen...");
+
+    // The screenshot always shows the ACTIVE tab, so never scan from a background tab
+    if (document.visibilityState !== "visible") {
+      setStatus("switch to this tab, then click Screen to scan");
+      return;
+    }
+
+    // Wait until the page (and its images/canvas) have actually rendered, otherwise the
+    // screenshot is blank and the model hallucinates an answer from nothing.
+    await waitForPageReady();
+    if (myScan !== scanToken) return;           // a newer scan superseded this one
+    if (!visible || currentMode !== "screen") { // overlay hidden / mode changed while waiting
+      if (currentMode === "screen") setStatus("click Screen to scan this page");
+      return;
+    }
+
     const domText = serialize(document.body);
     const pageTitle = (document.title || "").replace(/\s+/g, " ").trim();
 
     captureScreenCleanly(res => {
+      if (myScan !== scanToken) return;
       if (res?.ok && res.base64) {
         lastImage = { base64: res.base64, mimeType: res.mimeType };
         contextDetached = false;
@@ -1305,6 +1378,13 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
           ask(prompt, true, lastImage, "quiz");
         }
       } else {
+        // No screenshot. Only fall back to DOM text if there actually is some — never send an
+        // empty prompt to the model (it would just hallucinate an unrelated answer).
+        if (!userQuery && (!domText || domText.trim().length < 5)) {
+          const why = res?.error ? ` (${res.error})` : "";
+          setStatus(`err: couldn't capture the screen${why} — click Screen to retry`);
+          return;
+        }
         const preview = userQuery || domText.replace(/\s+/g, " ");
         setPreview(preview || "Screen Scan");
         lastText = userQuery || domText;
@@ -1320,9 +1400,9 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
   const origShowMain = showMain;
   showMain = function() {
     origShowMain();
+    if (captureBtn) captureBtn.style.display = currentMode === "screen" ? "" : "none";
     if (currentMode === "screen") {
-      setStatus("scanning screen...");
-      setTimeout(scanPage, 250);
+      setStatus("Click Capture Screen to scan");
     } else {
       setStatus("Highlight text or ask below");
     }
@@ -1402,40 +1482,6 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     const type = detectType(text);
     const hint = (type === "term" || type === "passage" || type === "question") ? pageHint() : "";
     return `TASK: ${TASKS[type]}\n\nCONTENT:\n${text}${hint}`;
-  }
-
-  // ── Answer cache (persists across pages/sessions) ───────────────────────
-  const CACHE_KEY = "cxCache", CACHE_MAX = 150;
-
-  function hash(s) { // cyrb53: 53-bit string hash
-    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-    for (let i = 0; i < s.length; i++) {
-      const ch = s.charCodeAt(i);
-      h1 = Math.imul(h1 ^ ch, 2654435761);
-      h2 = Math.imul(h2 ^ ch, 1597334677);
-    }
-    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-  }
-  function cacheGet(key) {
-    return new Promise(resolve => {
-      try { chrome.storage.local.get(CACHE_KEY, d => resolve(d?.[CACHE_KEY]?.[key]?.a ?? null)); }
-      catch { resolve(null); }
-    });
-  }
-  function cacheSet(key, answer) {
-    try {
-      chrome.storage.local.get(CACHE_KEY, d => {
-        const c = d?.[CACHE_KEY] || {};
-        c[key] = { a: answer, t: Date.now() };
-        const keys = Object.keys(c);
-        if (keys.length > CACHE_MAX) {
-          keys.sort((x, y) => c[x].t - c[y].t).slice(0, keys.length - CACHE_MAX).forEach(k => delete c[k]);
-        }
-        chrome.storage.local.set({ [CACHE_KEY]: c });
-      });
-    } catch {}
   }
 
   // ── Answer rendering ────────────────────────────────────────────────────
@@ -1690,7 +1736,14 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
       expoundBtn.title = "Show concise answer";
       if (savedBriefAnswer) setTag("← View brief answer", "act");
     } else if (mode === "manual") {
-      savedBriefAnswer = { text, meta: { dropdowns: [], choices: [], all: [] }, preview: selTxt.textContent, badge: selBadge.textContent, plain: answerPlain };
+      savedBriefAnswer = {
+        text,
+        meta: { dropdowns: [], choices: [], all: [] },
+        preview: selTxt.textContent,
+        badge: selBadge.textContent,
+        plain: answerPlain,
+        source: savedBriefAnswer?.source || lastText
+      };
       savedExpoundAnswer = null;
       currentView = "manual";
       expoundBtn.style.display = "";
@@ -1780,27 +1833,9 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     if (!lastQ && !lastA && !lastImage) return false;
     // A multi-line paste, long prompt, or multi-question set is a brand-new standalone query, never a follow-up
     if (query.includes("\n") || query.length > 180 || isMultiQuestion(query)) return false;
-    if (lastImage && !contextDetached) return true;
-    const q = query.toLowerCase().trim();
-
-    const followUpPatterns = [
-      /^(why|how so|why not|how come)\b/i,
-      /^(explain|elaborate|clarify|expand|break down)\b/i,
-      /^(what about|how about|is it|is that|could it be)\b/i,
-      /\b(the answer|this answer|the question|above|previous|the option|choice [a-d]|option [a-d]|instead of)\b/i,
-      /\b(step \d|step-by-step|formula used|show work)\b/i
-    ];
-    if (followUpPatterns.some(re => re.test(q))) return true;
-
-    const stopWords = new Set(["the", "is", "at", "which", "on", "a", "an", "and", "or", "to", "in", "for", "of", "what", "how", "who", "when", "where", "can", "you", "tell", "me"]);
-    const queryTokens = q.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(w => w.length > 2 && !stopWords.has(w));
-    const contextText = ((lastQ || "") + " " + (lastA || "")).toLowerCase();
-
-    let matches = 0;
-    for (const t of queryTokens) {
-      if (contextText.includes(t)) matches++;
-    }
-    return matches >= 2 || (matches >= 1 && queryTokens.length <= 3);
+    // While the Linked context chip is active (!contextDetached), treat prompts as follow-ups
+    // unless the user detaches via × or Clear.
+    return !contextDetached;
   }
 
   function sendManualPrompt() {
@@ -1810,15 +1845,16 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     if (typeof deactivatePromptVirtual === "function") deactivatePromptVirtual();
 
     const followUp = !contextDetached && (answerPlain || lastText || lastImage) && isFollowUp(q, lastText, answerPlain);
+    const contextSource = savedBriefAnswer?.source || lastText;
 
     let fullPrompt;
     let imgToSend = null;
     if (followUp) {
       if (lastImage) {
         imgToSend = lastImage;
-        fullPrompt = `[SCREEN CONTEXT]\n${lastText || "Visual Screen Content"}\n\n${answerPlain ? `[PREVIOUS ANSWER]\n${answerPlain}\n\n` : ""}[USER QUERY]\n${q}`;
+        fullPrompt = `[SCREEN CONTEXT]\n${contextSource || "Visual Screen Content"}\n\n${answerPlain ? `[PREVIOUS ANSWER]\n${answerPlain}\n\n` : ""}[USER QUERY]\n${q}`;
       } else {
-        fullPrompt = `[CONTEXT FROM PAGE]\n${lastText}\n\n[ANSWER]\n${answerPlain}\n\n[FOLLOW-UP QUERY]\n${q}`;
+        fullPrompt = `[CONTEXT FROM PAGE]\n${contextSource}\n\n[ANSWER]\n${answerPlain}\n\n[FOLLOW-UP QUERY]\n${q}`;
       }
     } else {
       fullPrompt = q;
@@ -1826,6 +1862,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
       lastImage = null;
       if (ctxChip) ctxChip.style.display = "none";
       promptIn.placeholder = "Ask anything / search directly... (Enter)";
+      lastText = q;
     }
 
     selBadge.textContent = imgToSend ? "VIS" : (followUp ? "FOL" : "ASK");
@@ -1834,7 +1871,6 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     selEl.style.display = "flex";
 
     currentView = "manual";
-    lastText = q;
 
     ask(fullPrompt, true, imgToSend, "manual");
     promptIn.blur();
@@ -1893,20 +1929,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     setTag();
 
     const prompt = mode === "quiz" ? buildPrompt(text) : text;
-    const ckey = hash(mode + "_" + currentProvider + "_" + currentModel + "_" + prompt + (image?.base64 ? "_img" : ""));
     const meta = mode === "quiz" ? parseOptions(text) : { dropdowns: [], choices: [], all: [] };
-
-    if (!fresh) {
-      const hit = await cacheGet(ckey);
-      if (id !== reqId) return; // superseded while reading the cache
-      if (hit) {
-        showAnswerPane();
-        renderAnswer(hit, meta, mode);
-        handleAnswerFinished(hit, meta, mode);
-        setTag("cached ↻", "act");
-        return;
-      }
-    }
 
     let acc = "", finished = false, reconnects = 0;
 
@@ -1925,6 +1948,8 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
         if (m.type === "model") {
           if (m.backup) setTag("answered by " + m.label); // failover model used
+        } else if (m.type === "quota") {
+          updateQuotaUI(m);
         } else if (m.type === "status") {
           setStatus(m.message);
           thinkEl.style.display = "flex";
@@ -1937,7 +1962,6 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
           showAnswerPane();
           const unsure = renderAnswer(m.text, meta, mode);
           if (unsure) setTag("? = low confidence — double-check", "warn");
-          else cacheSet(ckey, m.text); // only cache answers the model was sure about
           handleAnswerFinished(m.text, meta, mode);
           p.disconnect(); port = null;
         } else if (m.type === "error") {
@@ -2163,6 +2187,8 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
           preserveHostFocus();
           return;
         }
+
+        if (promptVirtualActive) deactivatePromptVirtual();
 
         // Permit native focus only for API key setup input and <select> menus.
         // On all buttons and backdrop controls, preventDefault preserves host focus while allowing `click`.

@@ -130,7 +130,8 @@
 .cx-header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .cx-mode-pill-group {
@@ -182,7 +183,8 @@
 .cx-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 #cx-close, #cx-cfg, #cx-hide {
@@ -603,10 +605,31 @@
 
 .cx-foot-actions {
   display: flex;
+  align-items: center;
   gap: 4px;
 }
 
-#cx-expound {
+#cx-quota {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#cx-quota.cx-low {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: transparent;
+}
+
+#cx-expound,
+#cx-capture {
   background: var(--primary-subtle);
   border: 1px solid transparent;
   color: var(--primary);
@@ -617,14 +640,17 @@
   padding: 2px 7px;
   border-radius: 4px;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
-#cx-expound:hover {
+#cx-expound:hover,
+#cx-capture:hover {
   background: var(--primary);
   color: #ffffff;
 }
 
-#cx-expound:active {
+#cx-expound:active,
+#cx-capture:active {
   transform: scale(0.95);
 }
 
