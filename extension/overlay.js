@@ -173,7 +173,7 @@
 
   if (document.getElementById("cx-host")) return;
 
-  let visible = false, lastText = "", idleTimer = null, apiKey = null;
+  let visible = false, minimized = false, lastText = "", idleTimer = null, apiKey = null;
   let lastHostActiveElement = null; // remembers host page input focus
 
   function preserveHostFocus() {
@@ -221,6 +221,7 @@
         sheet.replaceSync(css);
         root.adoptedStyleSheets = [sheet];
         overlay.style.display = "";
+        dot.style.display = "";
         return true;
       }
     } catch {}
@@ -228,6 +229,7 @@
     st.textContent = css;
     root.prepend(st);
     overlay.style.display = "";
+    dot.style.display = "";
     return true;
   }
 
@@ -253,7 +255,7 @@
       </div>
       <div class="cx-header-actions">
         <button id="cx-cfg" title="Settings">⚙</button>
-        <button id="cx-hide" title="Hide (Alt+Q)">−</button>
+        <button id="cx-hide" title="Minimize to corner dot">−</button>
         <button id="cx-close" title="Close">×</button>
       </div>
     </div>
@@ -355,6 +357,13 @@
     </div>
     <div id="cx-rz"></div>`;
   root.appendChild(overlay);
+
+  const dot = document.createElement("button");
+  dot.id = "cx-dot";
+  dot.className = "cx-hidden";
+  dot.style.display = "none";
+  dot.setAttribute("aria-label", "Restore");
+  root.appendChild(dot);
 
   function attachHost() {
     if (host.isConnected) return;
@@ -812,11 +821,34 @@
   // ── Visibility (synchronized across all tabs) ──────────────────────────
   function setVisible(v) {
     visible = !!v;
+    minimized = false;
     overlay.classList.toggle("cx-hidden", !visible);
+    dot.classList.add("cx-hidden");
     if (!visible) { clearTimeout(idleTimer); idleTimer = null; cancelRequest(); }
   }
 
+  function setMinimized(m) {
+    minimized = !!m;
+    if (minimized) {
+      visible = false;
+      overlay.classList.add("cx-hidden");
+      dot.classList.remove("cx-hidden");
+      clearTimeout(idleTimer); idleTimer = null;
+      if (typeof deactivatePromptVirtual === "function") deactivatePromptVirtual();
+    } else {
+      visible = true;
+      dot.classList.add("cx-hidden");
+      overlay.classList.remove("cx-hidden");
+    }
+  }
+
   function toggle() {
+    if (minimized) {
+      setMinimized(false);
+      try { chrome.storage.local.set({ cxVisible: true }); } catch {}
+      try { chrome.runtime.sendMessage({ type: "SET_GLOBAL_VISIBILITY", visible: true }); } catch {}
+      return;
+    }
     const next = !visible;
     setVisible(next);
     try { chrome.storage.local.set({ cxVisible: next }); } catch {}
@@ -829,7 +861,8 @@
     try { chrome.runtime.sendMessage({ type: "SET_GLOBAL_VISIBILITY", visible: false }); } catch {}
   }
 
-  hideBtn?.addEventListener("click", hideOverlay);
+  hideBtn?.addEventListener("click", () => setMinimized(true));
+  dot.addEventListener("click", () => setMinimized(false));
   closeBtn.addEventListener("click", hideOverlay);
 
   chrome.runtime.onMessage.addListener(msg => {
@@ -1213,13 +1246,16 @@
   // Hides inner closed-shadow overlay (NOT light DOM host) so page MutationObservers see 0 mutations.
   function captureScreenCleanly(cb) {
     const prevVis = overlay.style.visibility;
+    const prevDotVis = dot.style.visibility;
     overlay.style.visibility = "hidden";
+    dot.style.visibility = "hidden";
     let captured = false;
     const run = () => {
       if (captured) return;
       captured = true;
       chrome.runtime.sendMessage({ type: "CAPTURE_SCREEN" }, res => {
         overlay.style.visibility = prevVis;
+        dot.style.visibility = prevDotVis;
         cb(res);
       });
     };
@@ -1975,7 +2011,12 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
   const TEXT_INPUT_SELECTOR = "input, textarea, [contenteditable='true']";
 
   let promptVirtualActive = false;
-  let suppressKeyupKey = null;
+  let suppressKeyCode = null;
+
+  function armKeySuppress(code) {
+    suppressKeyCode = code;
+    setTimeout(() => { if (suppressKeyCode === code) suppressKeyCode = null; }, 500);
+  }
 
   promptIn.addEventListener("click", () => {
     promptVirtualActive = true;
@@ -1994,8 +2035,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      suppressKeyupKey = e.key;
-      setTimeout(() => { if (suppressKeyupKey === e.key) suppressKeyupKey = null; }, 500);
+      armKeySuppress(e.code || "KeyQ");
       toggle();
       return;
     }
@@ -2008,8 +2048,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      suppressKeyupKey = e.key;
-      setTimeout(() => { if (suppressKeyupKey === e.key) suppressKeyupKey = null; }, 500);
+      armKeySuppress(e.code || "Enter");
       deactivatePromptVirtual();
       sendManualPrompt();
       return;
@@ -2017,8 +2056,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
     if (e.key === "Escape") {
       e.preventDefault();
-      suppressKeyupKey = e.key;
-      setTimeout(() => { if (suppressKeyupKey === e.key) suppressKeyupKey = null; }, 500);
+      armKeySuppress(e.code || "Escape");
       deactivatePromptVirtual();
       return;
     }
@@ -2037,14 +2075,39 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     }
   }, true);
 
+  // Seal keypress/keyup during virtual typing AND trailing keypress/keyup for Alt+Q / Enter / Escape
   ["keypress", "keyup"].forEach(evtName => {
     window.addEventListener(evtName, e => {
       if (promptVirtualActive) {
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-      } else if (evtName === "keyup" && suppressKeyupKey && e.key === suppressKeyupKey) {
-        suppressKeyupKey = null;
+      } else if (suppressKeyCode && (e.code === suppressKeyCode || e.key === suppressKeyCode)) {
+        if (evtName === "keyup") suppressKeyCode = null;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+  });
+
+  // Seal contextmenu & clipboard events originating on the overlay/dot at window capture (before host page listeners)
+  window.addEventListener("contextmenu", e => {
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.includes(host) && !path.includes(keyIn)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  ["copy", "cut", "paste"].forEach(evtName => {
+    window.addEventListener(evtName, e => {
+      if (promptVirtualActive) {
+        if (evtName === "paste") {
+          const text = e.clipboardData?.getData("text");
+          if (text) promptIn.value += text;
+        }
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -2095,6 +2158,10 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     // Bubble phase: stop the event after overlay controls have handled it,
     // so it never escapes the shadow host into the page DOM.
     overlay.addEventListener(type, e => e.stopPropagation(), false);
+    dot.addEventListener(type, e => {
+      if (type === "mousedown" && e.pointerType !== "touch") e.preventDefault();
+      e.stopPropagation();
+    }, false);
     host.addEventListener(type, e => e.stopPropagation(), false);
   });
 
