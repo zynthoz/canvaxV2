@@ -4,87 +4,106 @@
 
 # Canvax
 
-**Instant AI answers without switching tabs, losing focus, or leaving your page.**
+**Instant AI answers right on your page — without switching tabs, losing focus, or breaking your flow.**
 
-Canvax streams direct answers and step-by-step explanations into a discrete in-page overlay the moment you highlight text.
+Highlight any question, paste a full set of questions, or scan your screen to get fast, direct answers and step-by-step explanations in a discrete floating window.
 
-[**Download for Chromium** (Chrome, Edge, Brave, Opera, Arc)](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) &nbsp;&bull;&nbsp; [**Download for Firefox**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip)
-
-[![CI](https://github.com/zynthoz/canvaxV2/actions/workflows/ci.yml/badge.svg)](https://github.com/zynthoz/canvaxV2/actions/workflows/ci.yml)
-[![Release](https://github.com/zynthoz/canvaxV2/actions/workflows/release.yml/badge.svg)](https://github.com/zynthoz/canvaxV2/actions/workflows/release.yml)
+[**Download for Chrome, Edge, Brave & Chromium**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) &nbsp;&bull;&nbsp; [**Download for Firefox**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip)
 
 </div>
 
 ---
 
-## Why It Matters
+## Why Use Canvax?
 
-Most AI assistants make you copy text, switch windows, prompt a chatbot, and switch back. On proctored exams, quizzes, or timed readings, that triggers tab-switch warnings and breaks your workflow.
+Most AI tools make you copy text, switch tabs or windows, paste into a chatbot, and jump back. Canvax lives quietly inside the page you are already viewing so you never lose your place.
 
-| Traditional AI Tools | Canvax |
+| Typical AI Chatbots | Canvax |
 | :--- | :--- |
-| Triggers window blur and tab-switch alerts | **Zero tab switches** — lives inside the current page |
-| Steals cursor focus when clicked | **Zero focus loss** — keeps your page cursor undisturbed |
-| Generates generic essay-style responses | **Verbatim option matching** — picks the exact correct choice |
-| Sends requests from the active webpage | **Background routing** — invisible to host network logs |
+| Requires switching tabs or windows | **Stays on your page** — no tab switching or window hopping |
+| Takes cursor focus away from what you're typing | **Keeps your cursor in place** — interact without losing focus |
+| Writes long, wordy paragraphs | **Direct answers first** — exact choices immediately, explanations on demand |
+| Struggles with locked or image-based text | **Works everywhere** — unlocks restricted text and reads visuals in Screen Mode |
 
 ---
 
-## What It Does
+## How It Works
 
-- **Highlight to Answer:** Select any question on the screen. Canvax reads the question, identifies multiple-choice choices or form inputs, and streams the answer instantly.
-- **Multi-Model & Provider Support:** Bring your own API key for **Google Gemini**, **OpenAI**, **Anthropic Claude**, or **Groq**. Canvax auto-detects the provider from your key format or lets you choose specific models in Settings.
-- **Brief or In-Depth:** Get the concise answer right away. Need the proof? Click **Expound** for a full step-by-step breakdown without consuming extra API quota.
-- **Follow-Up Prompting:** Type clarifying questions or solve quick math in the built-in prompt bar. Keep it linked to the current question or detach to search freely.
-- **Screen Mode (Vision):** For questions locked inside canvas graphics, images, or protected text, scan the visible screen directly with vision AI.
-- **Always Available:** Press `Alt + Q` to show or hide the overlay anytime. Drag to reposition, resize to fit your view.
+1. **Highlight to Answer** — Drag your mouse over any question on the page. Canvax reads the question and its choices automatically and streams the exact answer in under a second.
+2. **Paste a Full Set of Questions** — Paste multiple questions at once into the prompt bar and press `Enter`. Canvax answers every question in order, one per line.
+3. **Screen Mode (Visual Scan)** — Dealing with diagrams, images, PDFs, or locked canvas graphics? Switch to **Screen** in the top bar and Canvax reads what is visible on your screen.
+4. **Brief or Step-by-Step (`Expound`)** — Get the short, exact answer first. Click **Expound** whenever you want the full reasoning and breakdown, then toggle back to **Brief** anytime.
+5. **Ask Follow-Ups** — Type any follow-up question in the prompt bar, or click `×` on the linked chip to ask something completely new.
+6. **Minimize to a Corner Dot (`−`)** — Click **`−`** beside `×` to tuck Canvax away into a tiny, subtle gray dot in the far bottom-right corner. Click the dot whenever you want it back.
 
 ---
 
-## Supported AI Providers & Models
+## Key Features
 
-Canvax automatically detects your provider from the key format, or you can select your preferred provider and model directly in **Settings (⚙)**:
+- **Instant Highlight Detection:** Simply highlight text on any webpage—no copying or pasting required.
+- **Discrete Corner Dot:** Collapse the window into a nearly invisible gray dot in the bottom-right corner, or toggle visibility anytime with `Alt + Q`.
+- **Works on Locked Pages:** Lets you highlight text even on pages that disable text selection.
+- **Bring Your Own AI Key:** Supports **Google Gemini**, **OpenAI**, **Anthropic Claude**, and **Groq**—just paste your key and Canvax automatically detects your provider and available models.
+- **Smart Auto-Failover (Gemini):** Automatically prioritizes fast, high-quota Gemini Flash Lite models and seamlessly switches backups if a model is busy or rate-limited.
+- **Adaptive Themes:** Choose **Auto** (matches the page you're on), **Light**, or **Dark** mode, and drag or resize the window to fit your screen.
 
-| Provider | Supported Models | Key Format | Where to Get |
+---
+
+## Quick Setup (2 Minutes)
+
+### Chrome, Edge, Brave, Opera, Arc & Vivaldi
+1. Download [**canvax-chrome.zip**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) and unzip it.
+2. Open `chrome://extensions` *(or `edge://extensions` / `brave://extensions`)* and turn on **Developer mode** in the top-right corner.
+3. Click **Load unpacked** and select the unzipped folder.
+4. Open any webpage, paste your API key into Canvax, and click **Connect**.
+
+### Firefox
+1. Download [**canvax-firefox.zip**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip).
+2. Open `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on...**
+3. Select `canvax-firefox.zip`, open any webpage, paste your API key, and click **Connect**.
+
+---
+
+## Getting a Free API Key
+
+Canvax works directly with your own API key (stored locally in your browser):
+
+| Provider | Recommended Models | Key Prefix | Get a Key |
 | :--- | :--- | :--- | :--- |
-| **Google Gemini** *(Default)* | Gemini 3 Flash, Gemini 3.1 Flash Lite, Gemini 3.5 Flash Lite | `AIzaSy...` | [Google AI Studio](https://aistudio.google.com/app/apikey) |
-| **OpenAI** | GPT-4o Mini, GPT-4o, ChatGPT-4o Latest | `sk-...` / `sk-proj-...` | [OpenAI Platform](https://platform.openai.com/api-keys) |
-| **Anthropic** | Claude 3.5 Haiku, Claude 3.5 Sonnet | `sk-ant-...` | [Anthropic Console](https://console.anthropic.com/settings/keys) |
-| **Groq** | Llama 3.3 70B Versatile, Llama 3.1 8B Instant | `gsk_...` | [Groq Console](https://console.groq.com/keys) |
+| **Google Gemini** *(Default)* | Gemini 3.5 Flash Lite, Gemini 3.1 Flash Lite, Gemini 3 Flash | `AIzaSy...` | [Google AI Studio](https://aistudio.google.com/app/apikey) *(Free tier available)* |
+| **OpenAI** | GPT-4o Mini, GPT-4o | `sk-...` / `sk-proj-...` | [OpenAI Platform](https://platform.openai.com/api-keys) |
+| **Anthropic Claude** | Claude 3.5 Haiku, Claude 3.5 Sonnet | `sk-ant-...` | [Anthropic Console](https://console.anthropic.com/settings/keys) |
+| **Groq** | Llama 3.3 70B, Llama 3.1 8B | `gsk_...` | [Groq Console](https://console.groq.com/keys) *(Free tier available)* |
 
-*Intelligent fallback & hedging (Default Gemini config):* When using Google Gemini, Canvax automatically maintains cooldowns and parallel hedging across the Gemini models to fail over instantly without wasting time if a model is rate-limited or busy. For other providers, queries directly target your chosen model with standard retry handling.
-
----
-
-## How It Stays Discrete
-
-Built for total privacy and zero-footprint operation:
-
-- **No Alt+Tab:** Operates inside your existing tab so you never leave the window.
-- **Focus-Safe:** Interacting with the overlay will not fire browser `blur` or `focusout` events on the host page.
-- **Isolated Sandbox:** Encapsulated in a closed Shadow DOM. Webpage scripts cannot inspect, read, or detect the overlay.
-- **Clean Network Log:** API requests run through background workers, keeping the webpage's network inspection panel completely clean.
-- **Zero Prototype Changes:** Never tampers with native browser JavaScript objects, leaving no fingerprint for anti-cheat scripts.
-- **Select Anything:** Automatically bypasses `user-select: none` restrictions so you can highlight text on locked pages.
+> **Tip:** With Google Gemini on **Auto**, Canvax starts with **Gemini 3.5 Flash Lite** and **Gemini 3.1 Flash Lite** for fast responses and generous daily limits.
 
 ---
 
-## Quick Setup
+## Everyday Controls
 
-| Browser | Package | Install Steps |
-| :--- | :--- | :--- |
-| **Chrome, Edge, Brave, Opera, Arc, Vivaldi** | [`canvax-chrome.zip`](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) | Unzip → open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) → enable **Developer mode** → **Load unpacked** → select the unzipped folder |
-| **Firefox** | [`canvax-firefox.zip`](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip) | Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → select `canvax-firefox.zip` |
+| Control | What It Does |
+| :--- | :--- |
+| **Highlight text** | Automatically answers the highlighted question |
+| **`Highlight` / `Screen`** | Switch between text-highlight mode and full-screen visual scan |
+| **`−` (Minimize)** | Collapses Canvax into a tiny gray dot in the bottom-right corner *(click dot to restore)* |
+| **`×` (Close)** | Hides Canvax completely *(press `Alt + Q` or click the extension icon to reopen)* |
+| **`Alt + Q`** | Show or hide Canvax from anywhere on the page |
+| **`Enter`** | Send a typed question, follow-up, or pasted set of questions |
+| **`Expound` / `Brief`** | Switch between detailed step-by-step explanations and concise answers |
+| **`⚙` (Settings)** | Switch AI provider/model, change theme (`Auto` / `Light` / `Dark`), or update your API key |
 
-After installing, press **Alt + Q** on any page, paste your API key (Google Gemini, OpenAI, Anthropic, or Groq), and click **Connect**.
+---
 
-### Building from Source (Local Unpacked)
+<details>
+<summary><strong>For Developers: Building from Source & CI/CD</strong></summary>
 
-Run the cross-browser build script (`./scripts/build.sh` on macOS/Linux, or `python scripts/build.py` on Windows/macOS/Linux) to generate unpacked folders and `.zip` archives for each browser:
+<br>
+
+Build unpacked browser folders and release `.zip` archives locally:
 
 ```bash
 ./scripts/build.sh
-# or cross-platform:
+# or cross-platform (Windows / macOS / Linux):
 python scripts/build.py
 ```
 
@@ -93,26 +112,16 @@ python scripts/build.py
 | **Chromium** | `build/chrome/` | `dist/canvax-chrome.zip` |
 | **Firefox** | `build/firefox/` | `dist/canvax-firefox.zip` |
 
-> **Note:** On Chromium, load `build/chrome/` via **Load unpacked**. On Firefox, select `build/firefox/manifest.json` (do not load `extension/` directly, as Firefox uses `manifest.firefox.json`).
+- **CI:** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) validates syntax and builds both browser packages on every push and pull request.
+- **Release:** [`.github/workflows/release.yml`](.github/workflows/release.yml) automatically publishes updated `canvax-chrome.zip` and `canvax-firefox.zip` packages to GitHub Releases on pushes to `main`.
 
-### Automated CI/CD
+[![CI](https://github.com/zynthoz/canvaxV2/actions/workflows/ci.yml/badge.svg)](https://github.com/zynthoz/canvaxV2/actions/workflows/ci.yml)
+[![Release](https://github.com/zynthoz/canvaxV2/actions/workflows/release.yml/badge.svg)](https://github.com/zynthoz/canvaxV2/actions/workflows/release.yml)
 
-- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — validates JavaScript, JSON manifests, and Python scripts, then builds and verifies both `chrome` and `firefox` packages as downloadable workflow artifacts.
-- **Release ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Runs on pushes to `main` touching `extension/**` or `scripts/build.*` — automatically builds and publishes `canvax-chrome.zip` and `canvax-firefox.zip` to the latest GitHub Release (and optionally signs `canvax-firefox.xpi` if `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` secrets are configured).
-
----
-
-## Shortcuts & Controls
-
-- `Alt + Q` — Toggle overlay visibility
-- `Enter` — Send question or follow-up prompt
-- `Expound / Brief` — Switch between in-depth explanations and verbatim answers
-- `Settings (⚙)` — Select AI Provider & Model, switch between Highlight and Screen modes, choose themes (Dark / Light / Auto), or update your key
+</details>
 
 ---
 
 ## License
 
 MIT License.
-
-

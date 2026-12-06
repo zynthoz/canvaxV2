@@ -43,17 +43,13 @@
 
   ensureSelectionAllowed();
 
-  // Bypass inline `onselectstart="return false"` blocks without prototype tampering or breaking normal page copy/contextmenu handlers
+  // Bypass both inline `onselectstart="return false"` and JS `selectstart` blockers
+  // without prototype tampering or interfering with native inputs / page copy/contextmenu handlers.
   document.addEventListener("selectstart", e => {
     const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
     if (!el || el.id === "cx-host" || el.closest?.("#cx-host")) return;
-    if (
-      el.closest?.("[onselectstart]") ||
-      document.body?.hasAttribute("onselectstart") ||
-      document.documentElement?.hasAttribute("onselectstart")
-    ) {
-      e.stopPropagation();
-    }
+    if (el.closest?.("input, textarea, [contenteditable='true']")) return;
+    e.stopPropagation();
   }, true);
 
   if (document.readyState === "loading") {
@@ -61,7 +57,7 @@
   }
 
   const isTopFrame = window.self === window.top;
-  const IDLE_MS = 1500, MIN_CHARS = 3, MAX_CHARS = 8000;
+  const IDLE_MS = 500, MIN_CHARS = 3, MAX_CHARS = 8000;
   const MAX_CONTAINER_CHARS = 4000; // a "question block" larger than this is almost certainly page chrome
 
   // Shared by the child-frame handler AND the top frame — must be initialized before the
@@ -213,6 +209,12 @@
   overlay.className = "cx-hidden"; // Start hidden until visibility preference is checked
   overlay.style.display = "none";  // Prevent unstyled flash before stylesheet is adopted
 
+  const dot = document.createElement("button");
+  dot.id = "cx-dot";
+  dot.className = "cx-hidden";
+  dot.style.display = "none";
+  dot.setAttribute("aria-label", "Restore");
+
   function applyOverlayStyles(css) {
     if (!css) return false;
     try {
@@ -357,12 +359,6 @@
     </div>
     <div id="cx-rz"></div>`;
   root.appendChild(overlay);
-
-  const dot = document.createElement("button");
-  dot.id = "cx-dot";
-  dot.className = "cx-hidden";
-  dot.style.display = "none";
-  dot.setAttribute("aria-label", "Restore");
   root.appendChild(dot);
 
   function attachHost() {
@@ -839,6 +835,7 @@
       visible = true;
       dot.classList.add("cx-hidden");
       overlay.classList.remove("cx-hidden");
+      scheduleHighlightCheck(120);
     }
   }
 
@@ -1217,16 +1214,18 @@
   }
 
   // ── Selection watcher (highlight mode) ─────────────────────────────────
-  document.addEventListener("selectionchange", () => {
+  function scheduleHighlightCheck(delay = IDLE_MS) {
     if (!visible || currentMode !== "highlight") return;
     const sel = window.getSelection();
     const raw = sel?.toString().trim() ?? "";
     if (host.contains(sel?.anchorNode)) return; // selections inside the shadow root retarget to the host
 
-    setPreview(raw);
+    if (raw.length >= MIN_CHARS) setPreview(raw);
 
     clearTimeout(idleTimer);
+    if (!raw || raw.length < MIN_CHARS) return;
     idleTimer = setTimeout(() => {
+      if (!visible || currentMode !== "highlight") return;
       const s = window.getSelection();
       const t = s?.toString().trim();
       if (!t || t.length < MIN_CHARS || t === lastText) return;
@@ -1239,8 +1238,15 @@
       lastText = t;
       contextDetached = false;
       ask(promptContent);
-    }, IDLE_MS);
-  });
+    }, delay);
+  }
+
+  document.addEventListener("selectionchange", () => scheduleHighlightCheck(IDLE_MS));
+  document.addEventListener("mouseup", e => {
+    const path = e.composedPath ? e.composedPath() : [];
+    if (path.includes(host)) return;
+    scheduleHighlightCheck(180);
+  }, true);
 
   // ── Screen capture helper: temporarily hides overlay for clean, stealthy capture ─
   // Hides inner closed-shadow overlay (NOT light DOM host) so page MutationObservers see 0 mutations.
