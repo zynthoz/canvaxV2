@@ -55,12 +55,14 @@ jobs:
       - name: Sign Firefox add-on (optional)
         if: steps.existing.outputs.exists == 'false' && env.AMO_JWT_ISSUER != ''
         run: |
+          ISSUER="$(printf '%s' "$AMO_JWT_ISSUER" | tr -d '[:space:]')"
+          SECRET="$(printf '%s' "$AMO_JWT_SECRET" | tr -d '[:space:]')"
           npx --yes web-ext@8 sign \
             --source-dir build/firefox \
             --artifacts-dir build/signed \
             --channel unlisted \
-            --api-key "$AMO_JWT_ISSUER" \
-            --api-secret "$AMO_JWT_SECRET"
+            --api-key "$ISSUER" \
+            --api-secret "$SECRET"
           mv build/signed/*.xpi dist/canvax-firefox.xpi
 
       - name: Create release
