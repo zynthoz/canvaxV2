@@ -398,9 +398,9 @@
   const PROVIDER_MODEL_CHOICES = {
     gemini: [
       { id: "auto", label: "Auto (Fast Failover & Hedging)" },
-      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash" },
+      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite" },
       { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Flash Lite" },
-      { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash Lite" }
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash" }
     ],
     openai: [
       { id: "gpt-4o-mini", label: "GPT-4o Mini (Default)" },

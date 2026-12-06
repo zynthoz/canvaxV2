@@ -297,7 +297,7 @@ chrome.runtime.onConnect.addListener(port => {
 
 // ── Models & Labels per Provider ─────────────────────────────────────────
 const PROVIDER_MODELS = {
-  gemini: ["gemini-3-flash-preview", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"],
+  gemini: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview"],
   openai: ["gpt-4o-mini", "gpt-4o", "chatgpt-4o-latest"],
   anthropic: ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest"],
   groq: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
