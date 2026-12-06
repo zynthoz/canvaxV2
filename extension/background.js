@@ -2,7 +2,10 @@
 const HARDCODED_KEY = "";
 
 // ── Global overlay visibility across all tabs ────────────────────────────
+let lastVisibilityUpdateAt = 0;
+
 async function setGlobalVisibility(visible) {
+  lastVisibilityUpdateAt = Date.now();
   await chrome.storage.local.set({ cxVisible: visible });
   chrome.tabs.query({}, tabs => {
     for (const tab of tabs) {
@@ -14,6 +17,8 @@ async function setGlobalVisibility(visible) {
 }
 
 async function toggleGlobalVisibility() {
+  // Debounce duplicate toggle if both browser command and in-page Alt+Q fire together
+  if (Date.now() - lastVisibilityUpdateAt < 250) return;
   const data = await chrome.storage.local.get("cxVisible");
   const current = data.cxVisible !== undefined ? data.cxVisible : true;
   await setGlobalVisibility(!current);

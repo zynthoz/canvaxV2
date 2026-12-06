@@ -160,7 +160,7 @@
   gap: 4px;
 }
 
-#cx-close, #cx-cfg {
+#cx-close, #cx-cfg, #cx-hide {
   background: transparent;
   border: none;
   color: var(--text-muted);
@@ -177,12 +177,12 @@
   -webkit-user-select: none;
 }
 
-#cx-close:hover, #cx-cfg:hover {
+#cx-close:hover, #cx-cfg:hover, #cx-hide:hover {
   background: var(--bg-hover);
   color: var(--text-main);
 }
 
-#cx-close:active, #cx-cfg:active {
+#cx-close:active, #cx-cfg:active, #cx-hide:active {
   transform: scale(0.92);
 }
 

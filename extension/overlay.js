@@ -123,7 +123,7 @@
 
   // ── Child Frame Handler (iframes / embedded quizzes) ──────────────────────
   // If we are inside an iframe, DO NOT inject the overlay DOM.
-  // Instead, passively listen for selections and forward them to the top frame.
+  // Instead, passively listen for selections and Alt+Q toggle and forward them.
   if (!isTopFrame) {
     let visible = true, idleTimer = null, lastText = "";
     try {
@@ -136,6 +136,15 @@
         }
       });
     } catch {}
+
+    window.addEventListener("keydown", e => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && (e.code === "KeyQ" || e.key?.toLowerCase() === "q")) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        try { chrome.runtime.sendMessage({ type: "TOGGLE_GLOBAL" }); } catch {}
+      }
+    }, true);
 
     document.addEventListener("selectionchange", () => {
       if (!visible) return;
@@ -244,6 +253,7 @@
       </div>
       <div class="cx-header-actions">
         <button id="cx-cfg" title="Settings">⚙</button>
+        <button id="cx-hide" title="Hide (Alt+Q)">−</button>
         <button id="cx-close" title="Close">×</button>
       </div>
     </div>
@@ -370,6 +380,7 @@
   const ansWrap   = $("cx-ans-wrap");
   const ansEl     = $("cx-ans");
   const thinkEl   = $("cx-think");
+  const hideBtn   = $("cx-hide");
   const closeBtn  = $("cx-close");
   const cfgBtn    = $("cx-cfg");
   const clrBtn    = $("cx-clr");
@@ -812,11 +823,14 @@
     try { chrome.runtime.sendMessage({ type: "SET_GLOBAL_VISIBILITY", visible: next }); } catch {}
   }
 
-  closeBtn.addEventListener("click", () => {
+  function hideOverlay() {
     setVisible(false);
     try { chrome.storage.local.set({ cxVisible: false }); } catch {}
     try { chrome.runtime.sendMessage({ type: "SET_GLOBAL_VISIBILITY", visible: false }); } catch {}
-  });
+  }
+
+  hideBtn?.addEventListener("click", hideOverlay);
+  closeBtn.addEventListener("click", hideOverlay);
 
   chrome.runtime.onMessage.addListener(msg => {
     if (msg.type === "TOGGLE") toggle();
@@ -1961,6 +1975,7 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
   const TEXT_INPUT_SELECTOR = "input, textarea, [contenteditable='true']";
 
   let promptVirtualActive = false;
+  let suppressKeyupKey = null;
 
   promptIn.addEventListener("click", () => {
     promptVirtualActive = true;
@@ -1973,9 +1988,18 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
     promptWrap.classList.remove("cx-virtual-focus");
   }
 
-  // Intercept keydown on window in capture phase when promptVirtualActive is true
-  // so typing goes straight into promptIn while activeElement NEVER leaves the host input!
+  // In-page Alt+Q shortcut handler (reliable fallback when browser command binding is unavailable/conflicted)
   window.addEventListener("keydown", e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat && (e.code === "KeyQ" || e.key?.toLowerCase() === "q")) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      suppressKeyupKey = e.key;
+      setTimeout(() => { if (suppressKeyupKey === e.key) suppressKeyupKey = null; }, 500);
+      toggle();
+      return;
+    }
+
     if (!promptVirtualActive) return;
 
     // Stop host page from receiving any keystrokes meant for Canvax prompt
@@ -1984,6 +2008,8 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      suppressKeyupKey = e.key;
+      setTimeout(() => { if (suppressKeyupKey === e.key) suppressKeyupKey = null; }, 500);
       deactivatePromptVirtual();
       sendManualPrompt();
       return;
@@ -1991,6 +2017,8 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
 
     if (e.key === "Escape") {
       e.preventDefault();
+      suppressKeyupKey = e.key;
+      setTimeout(() => { if (suppressKeyupKey === e.key) suppressKeyupKey = null; }, 500);
       deactivatePromptVirtual();
       return;
     }
@@ -2008,6 +2036,21 @@ ${contextBlock ? `\n${contextBlock}\n` : ""}
       return;
     }
   }, true);
+
+  ["keypress", "keyup"].forEach(evtName => {
+    window.addEventListener(evtName, e => {
+      if (promptVirtualActive) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      } else if (evtName === "keyup" && suppressKeyupKey && e.key === suppressKeyupKey) {
+        suppressKeyupKey = null;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    }, true);
+  });
 
   // Deactivate virtual typing if clicking outside Canvax
   window.addEventListener("mousedown", e => {
