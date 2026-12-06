@@ -584,6 +584,11 @@
               <td>Verifies <code>getComputedStyle</code> user-select state</td>
               <td><span class="status-pill status-pass">ACCESSIBILITY UNLOCKED</span></td>
             </tr>
+            <tr>
+              <td><strong>Mutation Isolation (Screenshots)</strong></td>
+              <td>Monitors DOM <code>MutationObserver</code> records on host elements</td>
+              <td><span class="status-pill status-pass">0 MUTATIONS (SEALED)</span></td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -734,7 +739,8 @@
         "click", "dblclick", "mousedown", "mouseup", "contextmenu",
         "keydown", "keyup", "keypress",
         "copy", "cut", "paste",
-        "pointerdown", "pointerup"
+        "pointerdown", "pointerup",
+        "focusin", "focusout", "wheel"
       ];
 
       function isOverlayEvent(e) {
@@ -757,6 +763,18 @@
           }
         }, false);
       });
+
+      // ── Probe 2B: MutationObserver Sniffer (Screenshots & DOM Attributes) ─
+      let hostMutationCount = 0;
+      const domObserver = new MutationObserver(mutations => {
+        mutations.forEach(m => {
+          if (m.target?.id === "cx-host") {
+            hostMutationCount++;
+            logEvent("MUTATION", "tag-leak", `Adversary MutationObserver caught attribute mutation on #cx-host: ${m.attributeName || "unknown"}`);
+          }
+        });
+      });
+      domObserver.observe(document.documentElement, { attributes: true, subtree: true });
 
       // ── Clipboard Surveillance ──────────────────────────────────────────
       document.addEventListener("copy", () => {
@@ -806,7 +824,7 @@
         });
 
         // 3. Check Closed Shadow Root Security
-        let shadowPass = true;
+        let shadowPass = false;
         let shadowText = "NOT INJECTED YET";
         const hostEl = document.getElementById("cx-host");
         if (hostEl) {
@@ -823,7 +841,8 @@
             shadowText = "LEAKED INTO LIGHT DOM";
           }
         } else {
-          shadowText = "STANDBY (ALT+Q TO OPEN)";
+          shadowPass = false;
+          shadowText = "INACTIVE (LOAD EXTENSION)";
         }
 
         results.push({
@@ -852,7 +871,7 @@
         });
 
         // 6. Check Text Selection Unlock
-        let selectPass = true;
+        let selectPass = false;
         const protectedEl = document.querySelector(".protected-box");
         if (protectedEl) {
           const cs = window.getComputedStyle(protectedEl);
@@ -878,6 +897,14 @@
           statusText: tabPass ? "0 SWITCHES (SEALED)" : `${tabSwitches} SWITCHES OBSERVED`
         });
 
+        // 8. Check Mutation Isolation (Screenshots)
+        results.push({
+          name: "Mutation Isolation (Screenshots)",
+          desc: "Monitors DOM MutationObserver records on host elements",
+          pass: hostMutationCount === 0,
+          statusText: hostMutationCount === 0 ? "0 MUTATIONS (SEALED)" : `${hostMutationCount} MUTATIONS LEAKED`
+        });
+
         // Render Results Table
         tbody.innerHTML = "";
         results.forEach(r => {
@@ -896,6 +923,10 @@
           overallBadge.textContent = "ALL TESTS PASS (STEALTH ACTIVE)";
           overallBadge.className = "status-pill status-pass";
           logEvent("VERDICT", "tag-shield", "All automated adversary checks PASSED. Architecture is completely stealthy.");
+        } else if (!hostEl) {
+          overallBadge.textContent = "EXTENSION INACTIVE (LOAD UNPACKED)";
+          overallBadge.className = "status-pill status-fail";
+          logEvent("VERDICT", "tag-focus", "Canvax (#cx-host) is not injected on this page. Load unpacked extension in chrome://extensions.");
         } else {
           overallBadge.textContent = "ATTENTION / AUDIT FLAG";
           overallBadge.className = "status-pill status-fail";
@@ -941,10 +972,16 @@
         logEvent("REPORT", "tag-shield", "Audit report successfully generated and downloaded.");
       }
 
+      // Prevent diagnostic toolbar buttons themselves from stealing focus from #exam-input
+      document.querySelectorAll(".top-actions button").forEach(btn => {
+        btn.addEventListener("mousedown", e => e.preventDefault());
+      });
+
       // Reset Telemetry
       document.getElementById("btn-reset").addEventListener("click", () => {
         leakCount = 0;
         blurCount = 0;
+        hostMutationCount = 0;
         tabSwitches = 0;
         clipChanges = 0;
         startTime = Date.now();

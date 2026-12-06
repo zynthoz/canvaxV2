@@ -23,9 +23,6 @@
       "match_about_blank": true
     }
   ],
-  "web_accessible_resources": [
-    { "resources": ["overlay.css"], "matches": ["<all_urls>"] }
-  ],
   "action": {
     "default_title": "Toggle Canvax",
     "default_icon": {
@@ -45,12 +42,6 @@
     "toggle-overlay": {
       "suggested_key": { "default": "Alt+Q" },
       "description": "Toggle overlay"
-    }
-  },
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "canvax-assistant@extension",
-      "strict_min_version": "109.0"
     }
   }
 }

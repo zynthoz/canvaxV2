@@ -13,7 +13,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths: ["extension/**", "scripts/build.sh", ".github/workflows/release.yml"]
+    paths: ["extension/**", "scripts/build.sh", "scripts/build.py", ".github/workflows/release.yml"]
   workflow_dispatch:
 
 permissions:
@@ -33,8 +33,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Build packages
+      - name: Validate and build packages
         run: |
+          node --check extension/overlay.js
+          node --check extension/background.js
+          jq empty extension/manifest.json
+          jq empty extension/manifest.firefox.json
           chmod +x scripts/build.sh
           ./scripts/build.sh
           echo "VERSION=$(jq -r .version extension/manifest.json)" >> "$GITHUB_ENV"
@@ -67,7 +71,7 @@ jobs:
           else
             FF='| Firefox | **canvax-firefox.zip** | `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → pick the zip |'
           fi
-          cat > notes.md <<EOF
+          cat <<EOF | sed 's/^          //' > notes.md
           ## Install
 
           | Browser | Download | Then |
@@ -75,7 +79,7 @@ jobs:
           | Chrome · Edge · Brave · Opera · Arc | **canvax-chrome.zip** | Unzip → \`chrome://extensions\` → Developer mode → **Load unpacked** |
           $FF
 
-          Full guide: [README](https://github.com/${{ github.repository }}#-install)
+          Full guide: [README](https://github.com/${{ github.repository }}#quick-setup)
           EOF
           gh release create "v$VERSION" dist/* \
             --title "Canvax v$VERSION" \

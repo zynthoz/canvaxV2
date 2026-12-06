@@ -8,7 +8,10 @@
 
 Canvax streams direct answers and step-by-step explanations into a discrete in-page overlay the moment you highlight text.
 
-[**Download for Chromium** (Chrome, Edge, Brave)](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) &nbsp;&bull;&nbsp; [**Download for Firefox**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip)
+[**Download for Chromium** (Chrome, Edge, Brave, Opera, Arc)](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) &nbsp;&bull;&nbsp; [**Download for Firefox**](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip)
+
+[![CI](https://github.com/zynthoz/canvaxV2/actions/workflows/ci.yml/badge.svg)](https://github.com/zynthoz/canvaxV2/actions/workflows/ci.yml)
+[![Release](https://github.com/zynthoz/canvaxV2/actions/workflows/release.yml/badge.svg)](https://github.com/zynthoz/canvaxV2/actions/workflows/release.yml)
 
 </div>
 
@@ -68,16 +71,34 @@ Built for total privacy and zero-footprint operation:
 
 ## Quick Setup
 
-### Chrome, Edge, Brave
-1. Download [`canvax-chrome.zip`](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) and unzip it.
-2. Go to `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and select the unzipped folder.
-4. Press **Alt + Q** on any page, paste your API key (Google Gemini, OpenAI, Anthropic, or Groq), and click **Connect**.
+| Browser | Package | Install Steps |
+| :--- | :--- | :--- |
+| **Chrome, Edge, Brave, Opera, Arc, Vivaldi** | [`canvax-chrome.zip`](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-chrome.zip) | Unzip → open `chrome://extensions` (or `edge://extensions` / `brave://extensions`) → enable **Developer mode** → **Load unpacked** → select the unzipped folder |
+| **Firefox** | [`canvax-firefox.zip`](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip) | Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on** → select `canvax-firefox.zip` |
 
-### Firefox
-1. Download [`canvax-firefox.zip`](https://github.com/zynthoz/canvaxV2/releases/latest/download/canvax-firefox.zip).
-2. Go to `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on**.
-3. Select the zip file, press **Alt + Q**, and add your API key.
+After installing, press **Alt + Q** on any page, paste your API key (Google Gemini, OpenAI, Anthropic, or Groq), and click **Connect**.
+
+### Building from Source (Local Unpacked)
+
+Run the cross-browser build script (`./scripts/build.sh` on macOS/Linux, or `python scripts/build.py` on Windows/macOS/Linux) to generate unpacked folders and `.zip` archives for each browser:
+
+```bash
+./scripts/build.sh
+# or cross-platform:
+python scripts/build.py
+```
+
+| Target | Unpacked Directory | Packaged Archive |
+| :--- | :--- | :--- |
+| **Chromium** | `build/chrome/` | `dist/canvax-chrome.zip` |
+| **Firefox** | `build/firefox/` | `dist/canvax-firefox.zip` |
+
+> **Note:** On Chromium, load `build/chrome/` via **Load unpacked**. On Firefox, select `build/firefox/manifest.json` (do not load `extension/` directly, as Firefox uses `manifest.firefox.json`).
+
+### Automated CI/CD
+
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — validates JavaScript, JSON manifests, and Python scripts, then builds and verifies both `chrome` and `firefox` packages as downloadable workflow artifacts.
+- **Release ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** Runs on pushes to `main` touching `extension/**` or `scripts/build.*` — automatically builds and publishes `canvax-chrome.zip` and `canvax-firefox.zip` to the latest GitHub Release (and optionally signs `canvax-firefox.xpi` if `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` secrets are configured).
 
 ---
 
@@ -92,6 +113,6 @@ Built for total privacy and zero-footprint operation:
 
 ## License
 
-MIT License. See [LICENSE](file:///home/aaronlime/code/canvaxV2/LICENSE) for details.
+MIT License.
 
 

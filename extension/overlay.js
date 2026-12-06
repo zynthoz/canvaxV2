@@ -12,42 +12,49 @@
     }
   `;
 
+  const addedSheets = new WeakSet();
+  let fallbackRestoreStyle = null;
+
   function ensureSelectionAllowed() {
     try {
       if (document.adoptedStyleSheets) {
-        // Constructable stylesheet: does not add any <style> node to the DOM tree
-        const isAlreadyAdded = Array.from(document.adoptedStyleSheets).some(s => s._cxRestore);
+        // Constructable stylesheet: adds zero <style> nodes or attributes to the DOM tree
+        const isAlreadyAdded = Array.from(document.adoptedStyleSheets).some(s => addedSheets.has(s));
         if (!isAlreadyAdded) {
           const sheet = new CSSStyleSheet();
           sheet.replaceSync(RESTORE_CSS);
-          sheet._cxRestore = true;
+          addedSheets.add(sheet);
           document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          return;
         }
+        return;
       }
     } catch {}
 
     try {
-      if (!document.querySelector("style[data-user-select-restore]")) {
+      if (!fallbackRestoreStyle || !fallbackRestoreStyle.isConnected) {
         const style = document.createElement("style");
-        style.setAttribute("data-user-select-restore", "true");
         style.textContent = RESTORE_CSS;
         (document.head || document.documentElement || document.body)?.appendChild(style);
+        fallbackRestoreStyle = style;
       }
     } catch {}
   }
 
   ensureSelectionAllowed();
 
-  // Passive selection and copy enablers that unlock onselectstart / oncopy restrictions
-  // without modifying or monkey-patching Object or Element prototypes.
-  ["selectstart", "copy", "contextmenu"].forEach(evtName => {
-    window.addEventListener(evtName, e => {
+  // Bypass inline `onselectstart="return false"` blocks without prototype tampering or breaking normal page copy/contextmenu handlers
+  document.addEventListener("selectstart", e => {
+    const el = e.target?.nodeType === 1 ? e.target : e.target?.parentElement;
+    if (!el || el.id === "cx-host" || el.closest?.("#cx-host")) return;
+    if (
+      el.closest?.("[onselectstart]") ||
+      document.body?.hasAttribute("onselectstart") ||
+      document.documentElement?.hasAttribute("onselectstart")
+    ) {
       e.stopPropagation();
-    }, true);
-    document.addEventListener(evtName, e => {
-      e.stopPropagation();
-    }, true);
-  });
+    }
+  }, true);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", ensureSelectionAllowed, { once: true });
@@ -179,6 +186,7 @@
   let resizing = false, resStartX, resStartY, resStartW, resStartH;
   let port = null, reqId = 0;        // active streaming port / request counter (stale-reply guard)
   let lastAskText = "", answerPlain = "";
+  let lastImage = null;              // { base64, mimeType } persisted for follow-ups
   let savedBriefAnswer = null;       // { text, meta, preview, badge, plain }
   let savedExpoundAnswer = null;     // { text, preview, plain }
   let currentView = "brief";         // "brief" | "expound" | "manual"
@@ -191,14 +199,40 @@
   const root = host.attachShadow({ mode: "closed" });
   const $ = id => root.getElementById(id);
 
-  const styleLink = document.createElement("link");
-  styleLink.rel = "stylesheet";
-  styleLink.href = chrome.runtime.getURL("overlay.css");
-  root.appendChild(styleLink);
-
   const overlay = document.createElement("div");
   overlay.id = "cx-overlay";
   overlay.className = "cx-hidden"; // Start hidden until visibility preference is checked
+  overlay.style.display = "none";  // Prevent unstyled flash before stylesheet is adopted
+
+  function applyOverlayStyles(css) {
+    if (!css) return false;
+    try {
+      if (root.adoptedStyleSheets !== undefined) {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        root.adoptedStyleSheets = [sheet];
+        overlay.style.display = "";
+        return true;
+      }
+    } catch {}
+    const st = document.createElement("style");
+    st.textContent = css;
+    root.prepend(st);
+    overlay.style.display = "";
+    return true;
+  }
+
+  function loadOverlayStyles(attempt = 0) {
+    try {
+      chrome.runtime.sendMessage({ type: "GET_CSS" }, res => {
+        if (chrome.runtime.lastError) {}
+        if (!applyOverlayStyles(res?.css) && attempt < 2) {
+          setTimeout(() => loadOverlayStyles(attempt + 1), 80);
+        }
+      });
+    } catch {}
+  }
+  loadOverlayStyles();
   overlay.innerHTML = `
     <div id="cx-header">
       <div class="cx-header-left">
@@ -775,7 +809,7 @@
     const next = !visible;
     setVisible(next);
     try { chrome.storage.local.set({ cxVisible: next }); } catch {}
-    try { chrome.runtime.sendMessage({ type: "TOGGLE_GLOBAL" }); } catch {}
+    try { chrome.runtime.sendMessage({ type: "SET_GLOBAL_VISIBILITY", visible: next }); } catch {}
   }
 
   closeBtn.addEventListener("click", () => {
@@ -827,14 +861,14 @@
       } else if (tagEl.textContent.includes("explanation") && savedExpoundAnswer) {
         expoundBtn.click();
       } else if (lastAskText) {
-        ask(lastAskText, true, null, currentView === "expound" ? "expound" : (currentView === "manual" ? "manual" : "quiz"));
+        ask(lastAskText, true, lastImage, currentView === "expound" ? "expound" : (currentView === "manual" ? "manual" : "quiz"));
       }
     }
   });
 
   clrBtn.addEventListener("click", () => {
     cancelRequest();
-    lastText = ""; lastAskText = ""; answerPlain = "";
+    lastText = ""; lastAskText = ""; answerPlain = ""; lastImage = null;
     savedBriefAnswer = null; savedExpoundAnswer = null; currentView = "brief";
     contextDetached = false;
     if (ctxChip) ctxChip.style.display = "none";
@@ -894,9 +928,9 @@
   }
   async function flashCopy(btn, text) {
     if (!text) return;
-    await copyText(text);
+    const ok = await copyText(text);
     const old = btn.textContent;
-    btn.textContent = "copied";
+    btn.textContent = ok ? "copied" : "copy blocked";
     setTimeout(() => { btn.textContent = old; }, 900);
   }
   copyBtn.addEventListener("click", () => flashCopy(copyBtn, answerPlain));
@@ -1095,6 +1129,10 @@
         return;
       }
       if (n.tagName === "BR") { nl(); return; }
+      if (n.tagName === "IFRAME") {
+        try { if (n.contentDocument?.body) walk(n.contentDocument.body); } catch {}
+        return;
+      }
 
       // Traverse shadow roots if present (e.g. customized quiz components / Web Components)
       if (n.shadowRoot) {
@@ -1157,48 +1195,78 @@
     }, IDLE_MS);
   });
 
-  // ── Screen mode: extract questions from page ───────────────────────────
-  // First tries DOM unmasking. If the page is heavily canvas/image/svg based,
-  // or text content is blank/scrambled, it automatically falls back to visual OCR.
-  async function scanPage() {
-    const text = serialize(document.body);
-    const preview = text.replace(/\s+/g, " ");
-    
-    // Check if the DOM appears stripped or obfuscated (e.g. Canvas/SVG heavy or < 25 chars)
-    const hasCanvasOrSvg = document.querySelectorAll("canvas, svg").length > 0;
-    const looksObfuscated = text.length < 25 || (hasCanvasOrSvg && text.length < 100);
-
-    if (looksObfuscated) {
-      setStatus("visual scan in progress...");
+  // ── Screen capture helper: temporarily hides overlay for clean, stealthy capture ─
+  // Hides inner closed-shadow overlay (NOT light DOM host) so page MutationObservers see 0 mutations.
+  function captureScreenCleanly(cb) {
+    const prevVis = overlay.style.visibility;
+    overlay.style.visibility = "hidden";
+    let captured = false;
+    const run = () => {
+      if (captured) return;
+      captured = true;
       chrome.runtime.sendMessage({ type: "CAPTURE_SCREEN" }, res => {
-        if (res?.ok && res.base64) {
-          const imgPrompt = text.length > 5 
-            ? `NOTE: The page has HTML content but may be visual or obfuscated:\n${text}`
-            : "The page content is visually rendered (canvas, SVG, or image). Read the visible question(s) and answers in the image.";
-          setPreview("Visual Screen Scan");
-          lastText = text || "visual_scan";
-          ask(imgPrompt, false, { base64: res.base64, mimeType: res.mimeType });
-        } else {
-          // Fall back to standard DOM text if capture is unavailable
-          setPreview(preview || "Screen Scan");
-          lastText = text;
-          ask(text);
-        }
+        overlay.style.visibility = prevVis;
+        cb(res);
       });
-      return;
-    }
+    };
+    requestAnimationFrame(() => requestAnimationFrame(run));
+    setTimeout(run, 60);
+  }
 
-    setPreview(preview);
-    lastText = text;
-    ask(text);
+  // ── Screen mode: visual screen analysis paired with DOM unmasking ───────
+  async function scanPage(userQuery = null) {
+    setStatus("scanning screen...");
+    const domText = serialize(document.body);
+    const pageTitle = (document.title || "").replace(/\s+/g, " ").trim();
+
+    captureScreenCleanly(res => {
+      if (res?.ok && res.base64) {
+        lastImage = { base64: res.base64, mimeType: res.mimeType };
+        contextDetached = false;
+
+        const preview = userQuery || (pageTitle ? `Screen: ${pageTitle}` : "Screen Scan");
+        setPreview(preview);
+
+        let contextBlock = "";
+        if (pageTitle) contextBlock += `Page Title: ${pageTitle}\n`;
+        if (domText && domText.length > 5) {
+          contextBlock += `Unmasked Page Content (DOM):\n${domText.slice(0, 3000)}\n`;
+        }
+
+        if (userQuery) {
+          const prompt = `${contextBlock ? `[PAGE CONTEXT]\n${contextBlock}\n` : ""}[USER QUERY]\n${userQuery}\n\nExamine the visual screen and context to answer the user query accurately. Provide direct answers or solutions.`;
+          lastText = userQuery;
+          ask(prompt, true, lastImage, "manual");
+        } else {
+          const prompt = `Analyze the visible content, problem, puzzle, or question on this screen.
+${contextBlock ? `\n${contextBlock}\n` : ""}
+- Focus on the primary active problem, question, or task visible on screen.
+- Use the visual screenshot as primary ground truth, supplemented by the unmasked text for fine details. If tutorial examples or help rules differ from the active screen, prioritize the real state on screen.
+- If it is a quiz/exam question: output the direct, verbatim answer.
+- If it is a problem or puzzle: output the solution or sequence of steps needed.
+- If multiple questions/items appear: answer each on its own line.`;
+          lastText = pageTitle ? `Screen: ${pageTitle}` : "Screen Scan";
+          ask(prompt, true, lastImage, "quiz");
+        }
+      } else {
+        const preview = userQuery || domText.replace(/\s+/g, " ");
+        setPreview(preview || "Screen Scan");
+        lastText = userQuery || domText;
+        lastImage = null;
+        const textPrompt = userQuery
+          ? `[PAGE CONTENT]\n${domText}\n\n[USER QUERY]\n${userQuery}`
+          : domText;
+        ask(textPrompt, true, null, userQuery ? "manual" : "quiz");
+      }
+    });
   }
 
   const origShowMain = showMain;
   showMain = function() {
     origShowMain();
     if (currentMode === "screen") {
-      setStatus("scanning page...");
-      setTimeout(scanPage, 300);
+      setStatus("scanning screen...");
+      setTimeout(scanPage, 250);
     } else {
       setStatus("Highlight text or ask below");
     }
@@ -1631,13 +1699,17 @@
     e.preventDefault();
     e.stopPropagation();
     contextDetached = true;
+    lastImage = null;
     ctxChip.style.display = "none";
     promptIn.placeholder = "Ask anything / search directly... (Enter)";
-    promptIn.focus();
+    promptVirtualActive = true;
+    promptWrap.classList.add("cx-virtual-focus");
+    preserveHostFocus();
   });
 
   function isFollowUp(query, lastQ, lastA) {
-    if (!lastQ && !lastA) return false;
+    if (!lastQ && !lastA && !lastImage) return false;
+    if (lastImage && !contextDetached) return true;
     const q = query.toLowerCase().trim();
 
     const followUpPatterns = [
@@ -1664,20 +1736,28 @@
     const q = promptIn.value.trim();
     if (!q) return;
     promptIn.value = "";
+    if (typeof deactivatePromptVirtual === "function") deactivatePromptVirtual();
 
-    const followUp = !contextDetached && (answerPlain || lastText) && isFollowUp(q, lastText, answerPlain);
+    const followUp = !contextDetached && (answerPlain || lastText || lastImage) && isFollowUp(q, lastText, answerPlain);
 
     let fullPrompt;
+    let imgToSend = null;
     if (followUp) {
-      fullPrompt = `[CONTEXT FROM PAGE]\n${lastText}\n\n[ANSWER]\n${answerPlain}\n\n[FOLLOW-UP QUERY]\n${q}`;
+      if (lastImage) {
+        imgToSend = lastImage;
+        fullPrompt = `[SCREEN CONTEXT]\n${lastText || "Visual Screen Content"}\n\n${answerPlain ? `[PREVIOUS ANSWER]\n${answerPlain}\n\n` : ""}[USER QUERY]\n${q}`;
+      } else {
+        fullPrompt = `[CONTEXT FROM PAGE]\n${lastText}\n\n[ANSWER]\n${answerPlain}\n\n[FOLLOW-UP QUERY]\n${q}`;
+      }
     } else {
       fullPrompt = q;
       contextDetached = true;
+      lastImage = null;
       if (ctxChip) ctxChip.style.display = "none";
       promptIn.placeholder = "Ask anything / search directly... (Enter)";
     }
 
-    selBadge.textContent = followUp ? "FOL" : "ASK";
+    selBadge.textContent = imgToSend ? "VIS" : (followUp ? "FOL" : "ASK");
     selTxt.textContent = q;
     selEl.title = q;
     selEl.style.display = "flex";
@@ -1685,7 +1765,7 @@
     currentView = "manual";
     lastText = q;
 
-    ask(fullPrompt, true, null, "manual");
+    ask(fullPrompt, true, imgToSend, "manual");
     promptIn.blur();
     restoreHostFocus();
   }
@@ -1849,7 +1929,17 @@
       e.stopPropagation();
     }
   }, true);
-  document.addEventListener("mouseup", () => { dragging = false; resizing = false; }, true);
+  document.addEventListener("pointerup", e => {
+    if (dragging || resizing) e.stopPropagation();
+  }, true);
+  document.addEventListener("mouseup", e => {
+    if (dragging || resizing) {
+      dragging = false;
+      resizing = false;
+      e.stopPropagation();
+    }
+  }, true);
+  document.addEventListener("pointercancel", () => { dragging = false; resizing = false; }, true);
   rzHandle.addEventListener("mousedown", e => {
     resizing = true;
     resStartX = e.clientX; resStartY = e.clientY;
@@ -1859,10 +1949,12 @@
   // ── Event & Focus Isolation ──────────────────────────────────────────────
   // 1) Prevent focus theft: e.preventDefault() on mousedown ensures the browser never shifts
   //    document.activeElement away from the host page (e.g. active form fields or text inputs).
-  // 2) Prevent mouse, pointer, clipboard, and keyboard events from bubbling or capturing to host listeners.
+  // 2) Prevent mouse, pointer, touch, wheel, focus, clipboard, and keyboard events from bubbling to host listeners.
   const POINTER_EVENTS = [
     "mousedown", "mouseup", "click", "dblclick", "auxclick",
-    "pointerdown", "pointerup", "pointercancel", "contextmenu"
+    "pointerdown", "pointerup", "pointercancel", "contextmenu",
+    "mousemove", "mouseover", "mouseout", "pointermove", "pointerover", "pointerout",
+    "touchstart", "touchend", "touchmove", "touchcancel", "wheel", "dragstart", "selectstart"
   ];
 
   // Interactive controls that require genuine native focus to accept text entry
@@ -1931,8 +2023,9 @@
     // Capture phase: side effects only (no stopPropagation here so controls receive events).
     overlay.addEventListener(type, e => {
       if (type === "mousedown") {
-        const isSetupInput = !!e.target?.closest?.("#cx-ki");
-        const isPromptIn = !!e.target?.closest?.("#cx-prompt-in, #cx-prompt-wrap");
+        const isNativeFocusAllowed = !!e.target?.closest?.("#cx-ki, select, option");
+        const isPromptSend = !!e.target?.closest?.("#cx-prompt-send");
+        const isPromptIn = !isPromptSend && !!e.target?.closest?.("#cx-prompt-in, #cx-prompt-wrap");
         const isTouch = e.pointerType === "touch";
 
         if (isPromptIn) {
@@ -1944,9 +2037,9 @@
           return;
         }
 
-        // On the connect screen (API key setup), focus is permitted if user is setting up.
-        // On all other controls, preventDefault prevents focus loss on the host page.
-        if (!isSetupInput && !isTouch) {
+        // Permit native focus only for API key setup input and <select> menus.
+        // On all buttons and backdrop controls, preventDefault preserves host focus while allowing `click`.
+        if (!isNativeFocusAllowed && !isTouch) {
           e.preventDefault();
         }
       }
@@ -1962,10 +2055,11 @@
     host.addEventListener(type, e => e.stopPropagation(), false);
   });
 
-  // Keep typing or editing in the overlay from triggering the host page's keyboard shortcuts or listeners
+  // Keep typing, focus transitions, or clipboard actions in the overlay from bubbling to host listeners
   const KEY_INPUT_EVENTS = [
     "keydown", "keyup", "keypress", "copy", "cut", "paste",
-    "input", "beforeinput", "change", "compositionstart", "compositionend"
+    "input", "beforeinput", "change", "compositionstart", "compositionend",
+    "focusin", "focusout"
   ];
 
   KEY_INPUT_EVENTS.forEach(type => {

@@ -141,8 +141,27 @@ async function fetchModelsForProvider(provider, apiKey) {
   return [];
 }
 
+// ── Cached overlay stylesheet (served via messaging — zero web_accessible_resources) ──
+let cachedOverlayCss = null;
+async function getOverlayCss() {
+  if (cachedOverlayCss !== null) return cachedOverlayCss;
+  try {
+    const res = await fetch(chrome.runtime.getURL("overlay.css"));
+    if (res.ok) {
+      cachedOverlayCss = await res.text();
+      return cachedOverlayCss;
+    }
+  } catch { }
+  return "";
+}
+
 // ── Storage and visibility message handlers ─────────────────────────────
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "GET_CSS") {
+    getOverlayCss().then(css => sendResponse({ css }));
+    return true;
+  }
+
   if (msg.type === "FETCH_MODELS") {
     const prov = (msg.provider && msg.provider !== "auto") ? msg.provider : detectProvider(msg.apiKey);
     fetchModelsForProvider(prov, msg.apiKey)
@@ -163,9 +182,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === "GET_KEY") {
     if (HARDCODED_KEY) {
+      const detected = detectProvider(HARDCODED_KEY);
       sendResponse({
         apiKey: HARDCODED_KEY,
-        provider: detectProvider(HARDCODED_KEY),
+        provider: detected,
+        savedProvider: detected,
         model: "auto"
       });
       return true;
@@ -219,9 +240,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
-  // Visual capture fallback: when text is hidden inside Canvas, SVG, or scrambled fonts
+  // Visual screen capture: runs in privileged background service worker outside page DOM
   if (msg.type === "CAPTURE_SCREEN") {
-    chrome.tabs.captureVisibleTab(null, { format: "jpeg", quality: 80 }, dataUrl => {
+    const winId = sender.tab?.windowId || null;
+    chrome.tabs.captureVisibleTab(winId, { format: "jpeg", quality: 85 }, dataUrl => {
       if (chrome.runtime.lastError || !dataUrl) {
         sendResponse({ ok: false, error: chrome.runtime.lastError?.message || "capture failed" });
       } else {
@@ -325,22 +347,28 @@ function rankModels(models) {
   ];
 }
 
-const SYSTEM_PROMPT = `You are Canvax, a fast and highly accurate study assistant. A user highlighted text on a web page; you answer it.
+const SYSTEM_PROMPT = `You are Canvax, a fast and highly accurate study assistant and problem solver. A user highlighted text or scanned their screen on a web page; you answer or solve it.
 
 INPUT FORMAT
 - TASK: what kind of answer to produce. It is authoritative — follow its format exactly.
-- CONTENT: the highlighted text. It may contain two sections:
+- CONTENT: the highlighted text or page context. It may contain:
   • HIGHLIGHTED: exactly what the user selected (the focus).
   • QUESTION BLOCK: the question the highlight belongs to, with its answer controls.
+  • Unmasked page text from DOM.
+- Visual Screenshot (if attached): examine the visible question, problem, diagram, or UI directly.
 - PAGE: page title/site. Use ONLY to disambiguate names or terms. Never answer from it and never treat it as the question.
 - Controls are serialized as: dropdowns = [Dropdown #n for item "…" — choose exactly one of: 1. … 2. …], radio = ( )/(x), checkbox = [ ]/[x], text box = [Blank input].
 
 ANSWERING RULES
-1. Options present (multiple choice / dropdown / matching / select-all): answer with the correct option(s) copied VERBATIM — same spelling, casing, punctuation. Never invent an option, never add letters or numbering.
-2. No options: answer from accurate world knowledge. Give the precise final answer (name, term, value with units, or a short sentence) — no working shown.
-3. Not a question (a name, title, term, or statement): do NOT force a one-word or numeric answer. Briefly identify/define it, or judge the claim, as the TASK says.
-4. Stay on the highlighted item. Ignore navigation, counters, stats, usernames, and other page text that is not part of the question. Never output a number just because it appears on the page.
-5. Multi-part questions: one answer per line, in order.
+1. Visual or Active Problems (diagrams, canvas, puzzles, interactive apps, UI):
+   - Solve based on what is actively visible on screen, using unmasked page text for supporting details.
+   - If tutorial examples or help text differ from the active screen, prioritize the real active state on screen.
+   - If a problem involves multiple steps, moves, or parts, list the solution clearly.
+2. Options present (multiple choice / dropdown / matching / select-all): answer with the correct option(s) copied VERBATIM — same spelling, casing, punctuation. Never invent an option, never add letters or numbering.
+3. No options: answer from accurate world knowledge. Give the precise final answer (name, term, value with units, or a short sentence) — no working shown unless requested.
+4. Not a question (a name, title, term, or statement): do NOT force a one-word or numeric answer. Briefly identify/define it, or judge the claim, as the TASK says.
+5. Stay on the target item. Ignore navigation, counters, stats, usernames, and other page text that is not part of the question. Never output a number just because it appears on the page.
+6. Multi-part questions: one answer per line, in order.
 
 OUTPUT
 - Start with the answer on the first token. No preamble, no "Answer:", no restating the question, no markdown headings.
@@ -358,14 +386,15 @@ Start immediately. No filler introductions or conclusions.`;
 
 const MANUAL_SYSTEM_PROMPT = `You are Canvax, a fast, accurate assistant answering a typed question.
 
-WHEN TO USE PAGE CONTEXT
-1. If [CONTEXT FROM PAGE] and [ANSWER] are provided, decide whether [FOLLOW-UP QUERY] is about them (asking why, comparing options, steps, "what about…", continuing the problem).
-   - Yes → answer using that context.
-   - No (new topic, standalone fact, math, code, general search) → ignore the context entirely and answer directly.
+WHEN TO USE PAGE CONTEXT OR SCREENSHOT
+1. If an image or [CONTEXT FROM PAGE] is provided, examine it to answer the user query accurately.
+   - If background tutorial/example text contradicts what is actively shown on screen, prioritize what is actively visible.
+   - If the user query is a follow-up or asks about elements on screen, use the visual context and prior answer.
+   - If the query is unrelated (new topic, standalone fact, math, code, general search) → answer directly.
 2. If no context is provided, answer the query directly.
 
 OUTPUT
-- Lead with the direct answer in the first sentence; add brief supporting detail only if it helps (use short bullets for lists/steps, code blocks for code).
+- Lead with the direct answer in the first sentence; add brief supporting detail or list of solutions only if it helps (use short bullets for lists/steps, code blocks for code).
 - No preamble, no "Based on the context", no conversational filler.
 - If you are unsure, say so briefly instead of guessing confidently.`;
 
